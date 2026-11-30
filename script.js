@@ -7,6 +7,7 @@
   /* === CONFIG — bei Bedarf anpassen ============================ */
   var BOOKING_PHONE = '+41 44 382 17 69';
   var BOOKING_EMAIL = 'office@fabiosoltani.ch';   // bestätigt 23.11.2026
+  var FORM_ENDPOINT = 'https://formsubmit.co/ajax/' + BOOKING_EMAIL;  // TODO: auf zuverlaessigen Anbieter umstellen
   var OPEN_HOUR = 8, CLOSE_HOUR = 18;           // Mo–Fr 08–18 Uhr
   var WORKDAYS = [1, 2, 3, 4, 5];               // Mo–Fr (0=So)
   // Optional: echte Atelier-Videos. Pfad eintragen, sobald Footage vorhanden ist –
@@ -802,18 +803,25 @@
       if (submitBtn && !submitBtn.dataset.lbl) submitBtn.dataset.lbl = submitBtn.textContent;
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Wird gesendet …'; }
 
-      fetch('https://formsubmit.co/ajax/' + BOOKING_EMAIL, {
+      var _ac = ('AbortController' in window) ? new AbortController() : null;
+      var _to = _ac ? setTimeout(function () { try { _ac.abort(); } catch (e) {} }, 8000) : null;
+      var _restore = function () {
+        if (_to) clearTimeout(_to);
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = submitBtn.dataset.lbl || 'Anfrage senden'; }
+      };
+      fetch(FORM_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: _ac ? _ac.signal : undefined
       }).then(function (r) {
         return r.json().then(function (j) { return { ok: r.ok, j: j }; }, function () { return { ok: r.ok, j: {} }; });
       }).then(function (res) {
-        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = submitBtn.dataset.lbl || 'Anfrage senden'; }
+        _restore();
         var ok = res.ok && (res.j.success === undefined || res.j.success === true || res.j.success === 'true');
         if (ok) showDone(); else showFallback();
       }).catch(function () {
-        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = submitBtn.dataset.lbl || 'Anfrage senden'; }
+        _restore();
         showFallback();
       });
     });
