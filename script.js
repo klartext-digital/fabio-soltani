@@ -723,9 +723,11 @@
       var type = (form.querySelector('input[name="type"]:checked') || {}).value || 'Beratung';
       var msg = $('#bf-msg').value.trim();
       var dateStr = fmtDate(selectedDate);
-
-      // compose mailto for forwarding
+      var nPhotos = photoBox ? photoBox.count() : 0;
+      var fotosTxt = nPhotos ? nPhotos + ' Stück: ' + photoBox.names().join(', ') : 'keine';
       var subject = 'Terminanfrage – ' + type + ' (' + dateStr + ', ' + selectedSlot + ')';
+
+      // mailto nur als Fallback, falls der Direktversand scheitert
       var body =
         'Neue Terminanfrage über die Website:\n\n' +
         'Art der Beratung: ' + type + '\n' +
@@ -735,36 +737,85 @@
         'Telefon: ' + phone.value.trim() + '\n' +
         'E-Mail: ' + email.value.trim() + '\n' +
         'Nachricht: ' + (msg || 'keine Angabe') + '\n' +
-        'Fotos: ' + (photoBox && photoBox.count()
-          ? photoBox.count() + ' St\u00fcck \u2013 bitte dieser E-Mail anh\u00e4ngen: ' + photoBox.names().join(', ')
-          : 'keine') + '\n';
+        'Fotos: ' + fotosTxt + '\n';
       var mailto = 'mailto:' + BOOKING_EMAIL +
         '?subject=' + encodeURIComponent(subject) +
         '&body=' + encodeURIComponent(body);
 
-      var mailBtn = $('#successMail');
-      if (mailBtn) mailBtn.setAttribute('href', mailto);
-      var callBtn = $('#successCall');
-      if (callBtn) callBtn.setAttribute('href', 'tel:' + BOOKING_PHONE.replace(/\s/g, ''));
+      var sTitle = success.querySelector('h2, h3, .booking-success-title');
       var sText = $('#successText');
-      if (sText) sText.innerHTML = 'Nur noch ein Schritt: Damit Ihre Anfrage für <strong>' + dateStr +
-        ' um ' + selectedSlot + ' Uhr</strong> (' + type + ') bei uns ankommt, senden Sie bitte die vorbereitete ' +
-        'E-Mail ab, oder rufen Sie uns direkt an.';
-
+      var mailBtn = $('#successMail');
+      var callBtn = $('#successCall');
       var sPhotos = $('#successPhotos');
-      if (sPhotos) {
-        var n = photoBox ? photoBox.count() : 0;
-        sPhotos.hidden = !n;
-        sPhotos.textContent = n
-          ? 'Wichtig: H\u00e4ngen Sie Ihre ' + n + (n === 1 ? ' Foto' : ' Fotos') + ' der E-Mail noch an, bevor Sie sie abschicken.'
-          : '';
+      var submitBtn = form.querySelector('[type="submit"], button:not([type])');
+
+      function showPanel() {
+        form.hidden = true;
+        success.hidden = false;
+        success.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+      }
+      // Direktversand hat geklappt -> sauberes Danke, kein zweiter Schritt
+      function showDone() {
+        if (sTitle) sTitle.textContent = 'Vielen Dank';
+        if (sText) sText.innerHTML = 'Wir haben Ihre Anfrage für <strong>' + dateStr + ' um ' +
+          selectedSlot + ' Uhr</strong> (' + type + ') erhalten und melden uns zeitnah bei Ihnen.';
+        if (mailBtn) mailBtn.hidden = true;
+        if (callBtn) { callBtn.hidden = false; callBtn.setAttribute('href', 'tel:' + BOOKING_PHONE.replace(/\s/g, '')); }
+        if (sPhotos) {
+          sPhotos.hidden = !nPhotos;
+          sPhotos.textContent = nPhotos
+            ? 'Ihre ' + nPhotos + (nPhotos === 1 ? ' Foto' : ' Fotos') + ' senden Sie uns gern per WhatsApp oder E-Mail – wir melden uns dazu.'
+            : '';
+        }
+        showPanel();
+      }
+      // Direktversand nicht möglich -> vorbereitete E-Mail / Anruf als Fallback
+      function showFallback() {
+        if (sTitle) sTitle.textContent = 'Fast geschafft';
+        if (sText) sText.innerHTML = 'Bitte senden Sie uns Ihre Anfrage für <strong>' + dateStr + ' um ' +
+          selectedSlot + ' Uhr</strong> noch kurz per E-Mail ab, oder rufen Sie uns direkt an.';
+        if (mailBtn) { mailBtn.hidden = false; mailBtn.setAttribute('href', mailto); }
+        if (callBtn) { callBtn.hidden = false; callBtn.setAttribute('href', 'tel:' + BOOKING_PHONE.replace(/\s/g, '')); }
+        if (sPhotos) {
+          sPhotos.hidden = !nPhotos;
+          sPhotos.textContent = nPhotos
+            ? 'Hängen Sie Ihre ' + nPhotos + (nPhotos === 1 ? ' Foto' : ' Fotos') + ' der E-Mail noch an.'
+            : '';
+        }
+        showPanel();
       }
 
-      form.hidden = true;
-      success.hidden = false;
-      success.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
-      // open the prepared e-mail so the request actually reaches the owner
-      try { window.location.href = mailto; } catch (e) {}
+      var payload = {
+        _subject: subject,
+        _template: 'table',
+        _captcha: 'false',
+        'Art der Beratung': type,
+        'Datum': dateStr,
+        'Uhrzeit': selectedSlot + ' Uhr',
+        'Name': name.value.trim(),
+        'Telefon': phone.value.trim(),
+        'E-Mail': email.value.trim(),
+        'Nachricht': msg || 'keine Angabe',
+        'Fotos': fotosTxt
+      };
+
+      if (submitBtn && !submitBtn.dataset.lbl) submitBtn.dataset.lbl = submitBtn.textContent;
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Wird gesendet …'; }
+
+      fetch('https://formsubmit.co/ajax/' + BOOKING_EMAIL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(function (r) {
+        return r.json().then(function (j) { return { ok: r.ok, j: j }; }, function () { return { ok: r.ok, j: {} }; });
+      }).then(function (res) {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = submitBtn.dataset.lbl || 'Anfrage senden'; }
+        var ok = res.ok && (res.j.success === undefined || res.j.success === true || res.j.success === 'true');
+        if (ok) showDone(); else showFallback();
+      }).catch(function () {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = submitBtn.dataset.lbl || 'Anfrage senden'; }
+        showFallback();
+      });
     });
 
     var resetBtn = $('#successReset');
